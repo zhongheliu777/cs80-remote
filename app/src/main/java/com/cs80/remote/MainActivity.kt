@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     private lateinit var tvInterval: TextView
     private lateinit var tvPhotos: TextView
     private lateinit var tvMusic: TextView
+    private lateinit var tvNowPlaying: TextView
     private lateinit var musicList: LinearLayout
     private lateinit var sbBright: SeekBar
     private lateinit var sbInterval: SeekBar
@@ -49,6 +50,7 @@ class MainActivity : Activity() {
     private var online = false
     private var lastPhotoNames: List<String> = emptyList()
     private var lastMusicNames: List<String> = emptyList()
+    private var lastPlayedName = ""   // 供「播放/暂停」按钮重播当前曲
     private var suppressSeek = false
 
     private val poll = object : Runnable {
@@ -68,6 +70,7 @@ class MainActivity : Activity() {
         tvInterval = findViewById(R.id.tvInterval)
         tvPhotos = findViewById(R.id.tvPhotos)
         tvMusic = findViewById(R.id.tvMusic)
+        tvNowPlaying = findViewById(R.id.tvNowPlaying)
         musicList = findViewById(R.id.musicList)
         sbBright = findViewById(R.id.sbBright)
         sbInterval = findViewById(R.id.sbInterval)
@@ -89,6 +92,10 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.btnWake).setOnClickListener { control("wake") }
         findViewById<Button>(R.id.btnUpload).setOnClickListener { pickPhotos() }
         findViewById<Button>(R.id.btnUploadMusic).setOnClickListener { pickMusic() }
+        findViewById<Button>(R.id.btnPrev).setOnClickListener { pcmAction("prev", "上一首") }
+        findViewById<Button>(R.id.btnNext).setOnClickListener { pcmAction("next", "下一首") }
+        findViewById<Button>(R.id.btnStop).setOnClickListener { pcmAction("stop", "已停止") }
+        findViewById<Button>(R.id.btnPlayPause).setOnClickListener { togglePlayPause() }
         findViewById<Button>(R.id.btnSaveCfg).setOnClickListener { saveConfig() }
         findViewById<Button>(R.id.btnEditLayout).setOnClickListener {
             if (host.isEmpty()) {
@@ -190,6 +197,13 @@ class MainActivity : Activity() {
                 val frames = o.optLong("frames", 0)
                 val current = o.optString("current", "")
                 val err = o.optString("error", "")
+                val pcm = o.optJSONObject("pcm")
+                val pcmPlaying = pcm?.optBoolean("playing", false) ?: false
+                val pcmFile = pcm?.optString("file", "") ?: ""
+                val pcmIndex = pcm?.optInt("index", 0) ?: 0
+                val pcmTotal = pcm?.optInt("total", 0) ?: 0
+                val nowText = if (pcmPlaying && pcmFile.isNotEmpty())
+                    "♪ $pcmFile　($pcmIndex/$pcmTotal)" else "未在播放"
                 val modeName = when (mode) {
                     "clock" -> "时钟"
                     "photos" -> "相册"
@@ -205,6 +219,7 @@ class MainActivity : Activity() {
                 if (err.isNotEmpty()) sb.append("\n提示：").append(err)
                 runOnUiThread {
                     tvStatus.text = sb.toString()
+                    tvNowPlaying.text = nowText
                     suppressSeek = true
                     sbBright.progress = (bright / 5 - 1).coerceIn(0, 19)
                     tvBright.text = "亮度 $bright"
@@ -535,12 +550,45 @@ class MainActivity : Activity() {
     }
 
     private fun playMusic(name: String) {
+        lastPlayedName = name
         val path = "/root/Music/" + name
         val body = """{"action":"play","path":"$path"}"""
         Thread {
             val r = httpPost("/api/pcm", body)
             runOnUiThread {
                 toast(if (r != null) "正在播放：$name" else "播放失败，检查连接")
+            }
+        }.start()
+    }
+
+    /** 通用播放控制：prev / next / stop */
+    private fun pcmAction(action: String, label: String) {
+        Thread {
+            val r = httpPost("/api/pcm", """{"action":"$action"}""")
+            runOnUiThread {
+                toast(if (r != null) label else "操作失败，检查连接")
+                refreshStatus()
+            }
+        }.start()
+    }
+
+    /** 播放/暂停：host 无 pause，播着就停，停着就重播上一首 */
+    private fun togglePlayPause() {
+        Thread {
+            val st = httpGet("/api/status")
+            val playing = try {
+                JSONObject(st ?: "{}").optJSONObject("pcm")?.optBoolean("playing", false) ?: false
+            } catch (_: Exception) { false }
+            if (playing) {
+                httpPost("/api/pcm", """{"action":"stop"}""")
+                runOnUiThread { toast("已暂停"); refreshStatus() }
+            } else {
+                val name = lastPlayedName.ifEmpty { lastMusicNames.firstOrNull() ?: "" }
+                if (name.isEmpty()) {
+                    runOnUiThread { toast("先点一首歌播放") }
+                } else {
+                    playMusic(name)
+                }
             }
         }.start()
     }
