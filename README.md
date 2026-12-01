@@ -40,7 +40,7 @@ App 本身是 Android APK（手机端）；上位机跨平台 = 手机可以遥�
 
 ## 安装
 
-下载 [CS80Remote.apk](CS80Remote.apk) 安装到手机，打开后输入盒子的 `IP:8787`（如 `192.168.1.10:8787`）连接。
+从 [Releases](https://github.com/zhongheliu777/cs80-remote/releases/latest) 下载最新版 `CS80Remote.apk` 安装到手机，打开后输入盒子的 `IP:8787`（如 `192.168.1.10:8787`）连接。旧版本也在 Releases 里可回溯。
 
 ## 上游声明
 
