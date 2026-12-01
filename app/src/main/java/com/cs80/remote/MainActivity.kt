@@ -39,6 +39,8 @@ class MainActivity : Activity() {
     private lateinit var tvNowPlaying: TextView
     private lateinit var musicList: LinearLayout
     private lateinit var sbBright: SeekBar
+    private lateinit var sbVolume: SeekBar
+    private lateinit var tvVolume: TextView
     private lateinit var sbInterval: SeekBar
     private lateinit var photosRow: LinearLayout
     private lateinit var etCity: EditText
@@ -50,7 +52,9 @@ class MainActivity : Activity() {
     private var online = false
     private var lastPhotoNames: List<String> = emptyList()
     private var lastMusicNames: List<String> = emptyList()
-    private var lastPlayedName = ""   // 供「播放/暂停」按钮重播当前曲
+    private var lastPlayedName = ""
+    private var musicExpanded = false
+    private var volumeSetByUser = false   // 用户调过音量后，别让 status 的旧值覆盖滑杆
     private var suppressSeek = false
 
     private val poll = object : Runnable {
@@ -73,6 +77,8 @@ class MainActivity : Activity() {
         tvNowPlaying = findViewById(R.id.tvNowPlaying)
         musicList = findViewById(R.id.musicList)
         sbBright = findViewById(R.id.sbBright)
+        sbVolume = findViewById(R.id.sbVolume)
+        tvVolume = findViewById(R.id.tvVolume)
         sbInterval = findViewById(R.id.sbInterval)
         photosRow = findViewById(R.id.photosRow)
         etCity = findViewById(R.id.etCity)
@@ -92,6 +98,11 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.btnWake).setOnClickListener { control("wake") }
         findViewById<Button>(R.id.btnUpload).setOnClickListener { pickPhotos() }
         findViewById<Button>(R.id.btnUploadMusic).setOnClickListener { pickMusic() }
+        findViewById<Button>(R.id.btnToggleMusic).setOnClickListener {
+            musicExpanded = !musicExpanded
+            musicList.visibility = if (musicExpanded) View.VISIBLE else View.GONE
+            (it as Button).text = if (musicExpanded) "收起" else "展开"
+        }
         findViewById<Button>(R.id.btnPrev).setOnClickListener { pcmAction("prev", "上一首") }
         findViewById<Button>(R.id.btnNext).setOnClickListener { pcmAction("next", "下一首") }
         findViewById<Button>(R.id.btnStop).setOnClickListener { pcmAction("stop", "已停止") }
@@ -125,6 +136,20 @@ class MainActivity : Activity() {
                 tvInterval.text = "换图间隔 $secs 秒"
                 if (fromUser && !suppressSeek) {
                     Thread { httpPost("/api/interval", """{"seconds":$secs}""") }.start()
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+
+        sbVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                val v = p * 5
+                tvVolume.text = "音量 $v"
+                if (fromUser && !suppressSeek) {
+                    volumeSetByUser = true
+                    // 同 web 端：只记偏好，播放中下一首生效（固件不支持流中改音量）
+                    Thread { httpPost("/api/pcm", """{"action":"volume","value":$v}""") }.start()
                 }
             }
             override fun onStartTrackingTouch(sb: SeekBar?) {}
@@ -200,10 +225,8 @@ class MainActivity : Activity() {
                 val pcm = o.optJSONObject("pcm")
                 val pcmPlaying = pcm?.optBoolean("playing", false) ?: false
                 val pcmFile = pcm?.optString("file", "") ?: ""
-                val pcmIndex = pcm?.optInt("index", 0) ?: 0
-                val pcmTotal = pcm?.optInt("total", 0) ?: 0
-                val nowText = if (pcmPlaying && pcmFile.isNotEmpty())
-                    "♪ $pcmFile　($pcmIndex/$pcmTotal)" else "未在播放"
+                val pcmVol = pcm?.optInt("volume", 20) ?: 20
+                val nowText = if (pcmPlaying && pcmFile.isNotEmpty()) "♪ $pcmFile" else "未在播放"
                 val modeName = when (mode) {
                     "clock" -> "时钟"
                     "photos" -> "相册"
@@ -225,6 +248,10 @@ class MainActivity : Activity() {
                     tvBright.text = "亮度 $bright"
                     sbInterval.progress = (interval - 3).coerceIn(0, 117)
                     tvInterval.text = "换图间隔 $interval 秒"
+                    if (!volumeSetByUser) {
+                        sbVolume.progress = (pcmVol / 5).coerceIn(0, 20)
+                        tvVolume.text = "音量 $pcmVol"
+                    }
                     suppressSeek = false
                 }
                 loadPhotos()
@@ -572,7 +599,7 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    /** 播放/暂停：host 无 pause，播着就停，停着就重播上一首 */
+    /** 播放/暂停：host 无 pause，播着就 stop，停着就重播上次曲目 */
     private fun togglePlayPause() {
         Thread {
             val st = httpGet("/api/status")
@@ -584,11 +611,8 @@ class MainActivity : Activity() {
                 runOnUiThread { toast("已暂停"); refreshStatus() }
             } else {
                 val name = lastPlayedName.ifEmpty { lastMusicNames.firstOrNull() ?: "" }
-                if (name.isEmpty()) {
-                    runOnUiThread { toast("先点一首歌播放") }
-                } else {
-                    playMusic(name)
-                }
+                if (name.isEmpty()) runOnUiThread { toast("先点一首歌播放") }
+                else playMusic(name)
             }
         }.start()
     }
